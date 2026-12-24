@@ -38,8 +38,8 @@ pip install openpyxl pyperclip
 Clone the repository:
 
 ```bash
-git clone <repository-url>
-cd <repository-directory>
+git clone https://github.com/s191782/xlsx2tabularx.git
+cd xlsx2tabularx
 ```
 
 The script is called `xlsx2tex.py`.

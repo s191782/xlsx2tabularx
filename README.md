@@ -18,6 +18,7 @@ The generated LaTeX uses `X` columns by default, configurable table width, inden
 - **Configurable indentation:** Supports spaces, tabs, and arbitrary indentation strings.
 - **Worksheet selection:** Select a specific worksheet by name.
 - **LaTeX escaping:** Automatically escapes special LaTeX characters in cell contents.
+- **Number formatting:** Optionally wraps numeric cell values in `\num{...}` with `--num` (requires `siunitx`).
 - **Flexible output:** Write to a file or stdout.
 - **Clipboard support:** Optionally copy generated LaTeX directly to the clipboard.
 - **Empty trailing cells:** Ignores completely empty trailing rows and columns.
@@ -86,6 +87,7 @@ python xlsx2tex.py data.xlsx
 | `--row-rule` | Rule between subsequent rows | `\midrule` |
 | `-i`, `--indent` | Indentation string | Four spaces |
 | `-c`, `--copy` | Copy generated LaTeX to clipboard (forward conversion only) | Disabled |
+| `--num` | Wrap numeric cell values in `\num{...}` during Excel-to-LaTeX conversion (requires `siunitx`) | Disabled |
 | `-r`, `--reverse` | Convert LaTeX `tabularx` to Excel (`.xlsx`) | Disabled |
 | `--sheet-name` | Worksheet name in reverse conversion | `Sheet1` |
 
@@ -164,6 +166,28 @@ Other examples:
 -w 15cm
 -w 0.8\textwidth
 ```
+
+### Numeric values (`--num`)
+
+By default, numeric cell values are emitted as ordinary LaTeX text. Use `--num`
+to wrap numeric values in `\num{...}` using the `siunitx` package:
+
+```bash
+python xlsx2tex.py data.xlsx table.tex --num
+```
+
+For example, a numeric cell containing `1234.5` is emitted as `\num{1234.5}`.
+The option is disabled by default, so existing output is unchanged unless
+`--num` is specified. Text cells and boolean values are not wrapped.
+
+Add the following to your LaTeX preamble when using this option:
+
+```latex
+\usepackage{siunitx}
+```
+
+This option applies to Excel-to-LaTeX conversion only; it does not change the
+reverse LaTeX-to-Excel conversion.
 
 ### Worksheet selection
 

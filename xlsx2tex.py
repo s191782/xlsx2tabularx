@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import numbers
 import re
 import sys
 from pathlib import Path
@@ -42,12 +43,16 @@ def get_color(color):
 	return None
 
 
-def format_cell(cell):
+def format_cell(cell, num=False):
 	"""Convert an Excel cell, including basic formatting, to LaTeX."""
 	if cell.value is None:
 		return ""
 
-	value = escape_latex(cell.value)
+	if num and isinstance(cell.value, numbers.Number) and not isinstance(cell.value, bool):
+		value = rf"\num{{{cell.value}}}"
+	else:
+		value = escape_latex(cell.value)
+
 	font = cell.font
 
 	if font.bold:
@@ -108,9 +113,10 @@ def get_merged_cells(worksheet):
 	return anchors, covered
 
 
-def format_merged_cell(cell, rowspan, colspan):
+
+def format_merged_cell(cell, rowspan, colspan, num=False):
 	"""Format a cell and wrap it in multirow/multicolumn if needed."""
-	value = format_cell(cell)
+	value = format_cell(cell, num)
 
 	if rowspan > 1:
 		value = rf"\multirow{{{rowspan}}}{{*}}{{{value}}}"
@@ -128,6 +134,7 @@ def excel_to_tabularx(
 	textwidth=r"\textwidth",
 	header_rule=r"\midrule",
 	row_rule=r"\midrule",
+	num=False,
 	indent="    ",
 	copy_to_clipboard=False,
 ):
@@ -182,6 +189,7 @@ def excel_to_tabularx(
 					cell,
 					rowspan,
 					colspan,
+					num=num
 				)
 
 				cells.append(value)
@@ -198,7 +206,7 @@ def excel_to_tabularx(
 				continue
 
 			cell = worksheet.cell(row_idx, col_idx)
-			cells.append(format_cell(cell))
+			cells.append(format_cell(cell, num=num))
 			col_idx += 1
 
 		lines.append(
@@ -554,6 +562,12 @@ def main():
 	)
 
 	parser.add_argument(
+		"--num",
+		action="store_true",
+		help="Wrap numeric cell values in \\num{} (requires siunitx)",
+	)
+
+	parser.add_argument(
 		"-i", "--indent",
 		default="    ",
 		help=r"Indentation string (default: four spaces; use '\t' for a tab)",
@@ -599,6 +613,7 @@ def main():
 		textwidth=args.textwidth,
 		header_rule=args.header_rule,
 		row_rule=args.row_rule,
+		num=args.num,
 		indent=indent,
 		copy_to_clipboard=args.copy,
 	)

@@ -236,21 +236,291 @@ def excel_to_tabularx(
 			sys.stderr.write(f"Could not copy to clipboard: {exc}\n")
 
 
+
+def _read_group(text, pos):
+	"""Read a balanced {...} group beginning at pos; return (content, end)."""
+	if pos >= len(text) or text[pos] != "{":
+		raise ValueError("Expected a LaTeX brace group.")
+	depth = 1
+	i = pos + 1
+	start = i
+	while i < len(text):
+		char = text[i]
+		if char == "\\":
+			# Escaped braces are not structural.
+			i += 2
+			continue
+		if char == "{":
+			depth += 1
+		elif char == "}":
+			depth -= 1
+			if depth == 0:
+				return text[start:i], i + 1
+		i += 1
+	raise ValueError("Unbalanced braces in tabularx input.")
+
+
+def _read_optional_group(text, pos):
+	"""Read an optional [...] group, returning (content, end) or (None, pos)."""
+	if pos >= len(text) or text[pos] != "[":
+		return None, pos
+	depth = 1
+	i = pos + 1
+	start = i
+	while i < len(text):
+		if text[i] == "[":
+			depth += 1
+		elif text[i] == "]":
+			depth -= 1
+			if depth == 0:
+				return text[start:i], i + 1
+		i += 1
+	return None, pos
+
+
+def _split_table_rows(body):
+	"""Split a tabular body at top-level &, \\\\, and row-ending commands."""
+	rows = []
+	row = []
+	cell = []
+	depth = 0
+	i = 0
+	while i < len(body):
+		char = body[i]
+		if char == "\\":
+			if i + 1 < len(body) and body[i + 1] == "\\" and depth == 0:
+				row.append("".join(cell).strip())
+				cell = []
+				rows.append(row)
+				row = []
+				i += 2
+				# Consume optional row spacing, e.g. \\[2pt].
+				_, i = _read_optional_group(body, i)
+				continue
+			# A command (or escaped character) is copied as-is. Escaped
+			# braces must not affect the structural nesting depth.
+			if i + 1 < len(body) and body[i + 1].isalpha():
+				start = i
+				i += 1
+				while i < len(body) and body[i].isalpha():
+					i += 1
+				cell.append(body[start:i])
+				continue
+			# Preserve escaped punctuation (for example \&, \%, and \_).
+			cell.append(body[i:i + 2])
+			i += 2
+			continue
+		if char == "{":
+			depth += 1
+		elif char == "}":
+			depth = max(0, depth - 1)
+		elif char == "&" and depth == 0:
+			row.append("".join(cell).strip())
+			cell = []
+			i += 1
+			continue
+		cell.append(char)
+		i += 1
+
+	tail = "".join(cell).strip()
+	if tail or row:
+		row.append(tail)
+		rows.append(row)
+	return rows
+
+
+def _strip_rule_commands(body):
+	"""Remove booktabs-style rule commands emitted between table rows."""
+	# Rules are standalone lines in this project's output.
+	return re.sub(
+		r"(?m)^[ \t]*\\(?:toprule|midrule|bottomrule|hline|cmidrule|addlinespace)"
+		r"(?:\s*\([^)]*\))?[^\n]*(?:\n|$)",
+		"",
+		body,
+	)
+
+
+def _decode_latex_text(value):
+	"""Decode the escaped characters produced by escape_latex()."""
+	replacements = {
+		r"\textbackslash{}": "\\",
+		r"\textasciitilde{}": "~",
+		r"\textasciicircum{}": "^",
+		r"\&": "&",
+		r"\%": "%",
+		r"\$": "$",
+		r"\#": "#",
+		r"\_": "_",
+		r"\{": "{",
+		r"\}": "}",
+		r"\~": "~",
+		r"\^": "^",
+		r"\textless{}": "<",
+		r"\textgreater{}": ">",
+	}
+	for latex, plain in replacements.items():
+		value = value.replace(latex, plain)
+	return value
+
+
+def _parse_latex_cell(value):
+	"""Parse generated formatting wrappers and return text, style, and spans."""
+	style = {}
+	rowspan = 1
+	colspan = 1
+	value = value.strip()
+
+	# Ignore whitespace between nested wrappers.
+	while value:
+		if value.startswith(r"\cellcolor"):
+			match = re.match(r"\\cellcolor(?:\[([^\]]+)\])?", value)
+			if not match:
+				break
+			pos = match.end()
+			color, pos = _read_group(value, pos)
+			if (match.group(1) or "").upper() == "HTML":
+				if re.fullmatch(r"[0-9A-Fa-f]{6}", color):
+					style["fill"] = color.upper()
+				value = value[pos:].lstrip()
+				continue
+			break
+
+		if value.startswith(r"\textcolor"):
+			match = re.match(r"\\textcolor(?:\[([^\]]+)\])?", value)
+			if not match:
+				break
+			pos = match.end()
+			color, pos = _read_group(value, pos)
+			content, pos = _read_group(value, pos)
+			if (match.group(1) or "").upper() == "HTML" and re.fullmatch(r"[0-9A-Fa-f]{6}", color):
+				style["color"] = color.upper()
+			value = content + value[pos:]
+			continue
+
+		command = re.match(r"\\(textbf|textit|underline|sout)\s*", value)
+		if command:
+			content, _end = _read_group(value, command.end())
+			style[{"textbf": "bold", "textit": "italic",
+			       "underline": "underline", "sout": "strike"}[command.group(1)]] = True
+			value = content
+			continue
+
+		if value.startswith(r"\multirow"):
+			match = re.match(r"\\multirow(?:\[[^\]]*\])?", value)
+			pos = match.end()
+			rows, pos = _read_group(value, pos)
+			_width, pos = _read_group(value, pos)
+			content, pos = _read_group(value, pos)
+			try:
+				rowspan = max(1, int(rows.strip()))
+			except ValueError:
+				rowspan = 1
+			value = content + value[pos:]
+			continue
+
+		if value.startswith(r"\multicolumn"):
+			pos = len(r"\multicolumn")
+			columns, pos = _read_group(value, pos)
+			_alignment, pos = _read_group(value, pos)
+			content, pos = _read_group(value, pos)
+			try:
+				colspan = max(1, int(columns.strip()))
+			except ValueError:
+				colspan = 1
+			value = content + value[pos:]
+			continue
+
+		break
+
+	# Handle plain text and any unwrapped trailing content.
+	return _decode_latex_text(value.strip()), style, rowspan, colspan
+
+
+def tabularx_to_excel(input_file, output_file, sheet_name="Sheet1"):
+	"""Convert a LaTeX tabularx environment into an .xlsx workbook."""
+	from copy import copy
+
+	from openpyxl import Workbook
+	from openpyxl.styles import PatternFill
+
+	latex = Path(input_file).read_text(encoding="utf-8")
+	match = re.search(
+		r"\\begin\s*\{\s*tabularx\s*\}\s*\{[^{}]*\}\s*\{[^{}]*\}(.*?)"
+		r"\\end\s*\{\s*tabularx\s*\}",
+		latex,
+		re.DOTALL,
+	)
+	if not match:
+		raise ValueError("No supported tabularx environment was found.")
+
+	body = _strip_rule_commands(match.group(1))
+	rows = _split_table_rows(body)
+	if not rows:
+		raise ValueError("The tabularx environment contains no rows.")
+
+	workbook = Workbook()
+	worksheet = workbook.active
+	worksheet.title = sheet_name[:31]
+
+	merge_ranges = []
+	for row_index, row in enumerate(rows, start=1):
+		column_index = 1
+		for raw_cell in row:
+			# Empty placeholders are meaningful for multirow/rectangular merges.
+			if raw_cell == "":
+				column_index += 1
+				continue
+
+			value, style, rowspan, colspan = _parse_latex_cell(raw_cell)
+			cell = worksheet.cell(row_index, column_index, value)
+
+			if style:
+				font = copy(cell.font)
+				font.bold = style.get("bold", font.bold)
+				font.italic = style.get("italic", font.italic)
+				font.underline = "single" if style.get("underline") else font.underline
+				font.strike = style.get("strike", font.strike)
+				if "color" in style:
+					font.color = "FF" + style["color"]
+				cell.font = font
+			if "fill" in style:
+				cell.fill = PatternFill(
+					fill_type="solid", fgColor="FF" + style["fill"]
+				)
+
+			if rowspan > 1 or colspan > 1:
+				merge_ranges.append(
+					(row_index, column_index, row_index + rowspan - 1,
+					 column_index + colspan - 1)
+				)
+			column_index += colspan
+
+	# Merge after populating anchors; covered placeholders are discarded by Excel.
+	for min_row, min_col, max_row, max_col in merge_ranges:
+		worksheet.merge_cells(
+			start_row=min_row, start_column=min_col,
+			end_row=max_row, end_column=max_col,
+		)
+
+	workbook.save(output_file)
+
+
+
 def main():
 	parser = argparse.ArgumentParser(
-		description="Convert an Excel table to LaTeX tabularx."
+		description="Convert between Excel spreadsheets and LaTeX tabularx tables."
 	)
 
 	parser.add_argument(
 		"input",
-		help="Input Excel file (.xlsx)",
+		help="Input Excel file (.xlsx), or LaTeX file (.tex) with --reverse",
 	)
 
 	parser.add_argument(
 		"output",
 		nargs="?",
 		default="-",
-		help="Output LaTeX file (default: stdout; use '-' for stdout)",
+		help="Output file (default: stdout for forward conversion)",
 	)
 
 	parser.add_argument(
@@ -289,7 +559,31 @@ def main():
 		help=r"Indentation string (default: four spaces; use '\t' for a tab)",
 	)
 
+	parser.add_argument(
+		"-r", "--reverse",
+		action="store_true",
+		help="Convert LaTeX tabularx to an Excel workbook (.xlsx)",
+	)
+
+	parser.add_argument(
+		"--sheet-name",
+		default="Sheet1",
+		help="Worksheet name for reverse conversion (default: Sheet1)",
+	)
+
 	args = parser.parse_args()
+
+	if args.reverse:
+		if args.output == "-":
+			parser.error("Reverse conversion requires an output .xlsx filename.")
+		if args.copy:
+			parser.error("--copy is only available for Excel-to-LaTeX conversion.")
+		tabularx_to_excel(
+			input_file=args.input,
+			output_file=args.output,
+			sheet_name=args.sheet_name,
+		)
+		return
 
 	# Allow escaped tab and newline characters in the argument.
 	indent = (

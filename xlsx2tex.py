@@ -5,7 +5,6 @@ import re
 import sys
 from pathlib import Path
 
-import pyperclip
 from openpyxl import load_workbook
 from openpyxl.utils.cell import range_boundaries
 
@@ -223,7 +222,18 @@ def excel_to_tabularx(
 		Path(output_file).write_text(output, encoding="utf-8")
 
 	if copy_to_clipboard:
-		pyperclip.copy(output)
+		try:
+			import pyperclip
+		except ImportError:
+			sys.stderr.write(
+				"Clipboard support requires pyperclip. "
+				'Install it with: pip install ".[clipboard]"'
+			)
+
+		try:
+			pyperclip.copy(output)
+		except pyperclip.PyperclipException as exc:
+			sys.stderr.write(f"Could not copy to clipboard: {exc}\n")
 
 
 def main():

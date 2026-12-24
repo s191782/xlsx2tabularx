@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xlsx2tex"
-version = "0.1.0"
+version = "0.2.0"
 description = "Convert Excel spreadsheets to LaTeX tabularx tables."
 readme = "README.md"
 requires-python = ">=3.8"
@@ -12,8 +12,10 @@ license = "MIT"
 keywords = ["excel", "xlsx", "latex", "tabularx", "converter"]
 dependencies = [
     "openpyxl>=3.1",
-    "pyperclip>=1.8",
 ]
+
+[project.optional-dependencies]
+clipboard = ["pyperclip>=1.8"]
 
 [project.scripts]
 xlsx2tex = "xlsx2tex:main"

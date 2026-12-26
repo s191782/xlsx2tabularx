@@ -4,6 +4,7 @@ import argparse
 import numbers
 import re
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -43,13 +44,35 @@ def get_color(color):
 	return None
 
 
+def round_to_cell_format(value, number_format):
+    if value is None:
+        return None
+
+    # Use the positive-number section of formats like "0.00;[Red]-0.00"
+    fmt = number_format.split(";")[0]
+
+    # Percentage formats display the value multiplied by 100,
+    # so two displayed decimal places mean four places in the stored value.
+    percent = "%" in fmt
+    if percent:
+        fmt = fmt.replace("%", "")
+
+    decimals = len(fmt.split(".", 1)[1]) if "." in fmt else 0
+    places = decimals + (2 if percent else 0)
+
+    quantum = Decimal(1).scaleb(-places)
+    return float(
+        Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP)
+    )
+
+
 def format_cell(cell, num=False):
 	"""Convert an Excel cell, including basic formatting, to LaTeX."""
 	if cell.value is None:
 		return ""
 
 	if num and isinstance(cell.value, numbers.Number) and not isinstance(cell.value, bool):
-		value = rf"\num{{{cell.value}}}"
+		value = rf"\num{{{round_to_cell_format(cell.value, cell.number_format)}}}"
 	else:
 		value = escape_latex(cell.value)
 

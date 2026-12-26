@@ -44,26 +44,42 @@ def get_color(color):
 	return None
 
 
-def round_to_cell_format(value, number_format):
-    if value is None:
-        return None
+def format_to_cell_format(value, number_format):
+	if value is None:
+		return None
 
-    # Use the positive-number section of formats like "0.00;[Red]-0.00"
-    fmt = number_format.split(";")[0]
+	number = Decimal(str(value))
+	fmt = number_format.split(";")[0].upper()
+	is_percent = "%" in fmt
+	fmt = fmt.replace("%", "")
 
-    # Percentage formats display the value multiplied by 100,
-    # so two displayed decimal places mean four places in the stored value.
-    percent = "%" in fmt
-    if percent:
-        fmt = fmt.replace("%", "")
+	if "E" in fmt:
+		mantissa = fmt.split("E", 1)[0]
+		decimals = len(mantissa.split(".", 1)[1]) if "." in mantissa else 0
+		significant_digits = decimals + 1
 
-    decimals = len(fmt.split(".", 1)[1]) if "." in fmt else 0
-    places = decimals + (2 if percent else 0)
+		if number == 0:
+			rounded = number
+		else:
+			exponent = number.copy_abs().adjusted()
+			quantum = Decimal(1).scaleb(exponent - significant_digits + 1)
+			rounded = number.quantize(quantum, rounding=ROUND_HALF_UP)
 
-    quantum = Decimal(1).scaleb(-places)
-    return float(
-        Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP)
-    )
+		result = f"{rounded:.{decimals}E}"
+
+	else:
+		decimals = len(fmt.split(".", 1)[1]) if "." in fmt else 0
+		# Percent formats display the value multiplied by 100.
+		places = decimals + (2 if is_percent else 0)
+		quantum = Decimal(1).scaleb(-places)
+		rounded = number.quantize(quantum, rounding=ROUND_HALF_UP)
+
+		if is_percent:
+			result = f"{rounded * 100:.{decimals}f}%"
+		else:
+			result = f"{rounded:.{decimals}f}"
+
+	return result
 
 
 def format_cell(cell, num=False):
@@ -72,7 +88,7 @@ def format_cell(cell, num=False):
 		return ""
 
 	if num and isinstance(cell.value, numbers.Number) and not isinstance(cell.value, bool):
-		value = rf"\num{{{round_to_cell_format(cell.value, cell.number_format)}}}"
+		value = rf"\num{{{format_to_cell_format(cell.value, cell.number_format)}}}"
 	else:
 		value = escape_latex(cell.value)
 
@@ -432,7 +448,7 @@ def _parse_latex_cell(value):
 		if command:
 			content, _end = _read_group(value, command.end())
 			style[{"textbf": "bold", "textit": "italic",
-			       "underline": "underline", "sout": "strike"}[command.group(1)]] = True
+				   "underline": "underline", "sout": "strike"}[command.group(1)]] = True
 			value = content
 			continue
 
